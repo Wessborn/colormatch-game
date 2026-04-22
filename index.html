@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Color Match - найди лишний цвет</title>
+    <style>
+        * {
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: linear-gradient(135deg, #2c1e3a 0%, #1a1a2e 100%);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-family: 'Segoe UI', 'Poppins', system-ui, sans-serif;
+        }
+
+        .game-panel {
+            background: rgba(255,255,255,0.1);
+            backdrop-filter: blur(12px);
+            border-radius: 64px;
+            padding: 24px;
+            box-shadow: 0 25px 45px rgba(0,0,0,0.4);
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+
+        canvas {
+            display: block;
+            margin: 0 auto;
+            border-radius: 32px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            cursor: pointer;
+        }
+
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-top: 20px;
+            padding: 12px 28px;
+            background: #0f0f1e;
+            border-radius: 60px;
+            gap: 30px;
+        }
+
+        .stat {
+            text-align: center;
+        }
+
+        .stat-label {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+            color: #a0a0d0;
+        }
+
+        .stat-value {
+            font-size: 34px;
+            font-weight: bold;
+            color: #ffd966;
+            line-height: 1;
+        }
+
+        .time-value {
+            color: #6effb0;
+            font-size: 28px;
+        }
+
+        button {
+            background: linear-gradient(135deg, #6a4e9e, #4a2e7e);
+            border: none;
+            padding: 10px 30px;
+            border-radius: 50px;
+            font-weight: bold;
+            font-size: 16px;
+            color: white;
+            cursor: pointer;
+            transition: 0.07s linear;
+            box-shadow: 0 5px 0 #2a1a4a;
+        }
+
+        button:active {
+            transform: translateY(2px);
+            box-shadow: 0 2px 0 #2a1a4a;
+        }
+
+        .game-status {
+            margin-top: 16px;
+            text-align: center;
+            font-weight: bold;
+            font-size: 18px;
+            color: #ffd966;
+            text-shadow: 0 0 5px #ffaa33;
+        }
+
+        @media (max-width: 550px) {
+            .stat-value { font-size: 26px; }
+            .time-value { font-size: 22px; }
+            button { padding: 6px 22px; }
+        }
+    </style>
+</head>
+<body>
+<div>
+    <div class="game-panel">
+        <canvas id="gameCanvas" width="500" height="500"></canvas>
+        <div class="stats">
+            <div class="stat">
+                <div class="stat-label">🎯 СЧЁТ</div>
+                <div class="stat-value" id="scoreValue">0</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">⏱️ ВРЕМЯ</div>
+                <div class="stat-value time-value" id="timeValue">10.0</div>
+            </div>
+            <div class="stat">
+                <div class="stat-label">🏆 РЕКОРД</div>
+                <div class="stat-value" id="bestValue">0</div>
+            </div>
+            <button id="resetBtn">🔄 НОВАЯ ИГРА</button>
+        </div>
+        <div class="game-status" id="statusMsg">
+            🎨 НАЙДИ ОТЛИЧАЮЩИЙСЯ ЦВЕТ!
+        </div>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreSpan = document.getElementById('scoreValue');
+    const timeSpan = document.getElementById('timeValue');
+    const bestSpan = document.getElementById('bestValue');
+    const resetBtn = document.getElementById('resetBtn');
+    const statusMsg = document.getElementById('statusMsg');
+
+    const SIZE = 500;
+    const GRID_SIZE = 3; // 3x3 сетка
+    const CELL_SIZE = SIZE / GRID_SIZE;
+    
+    let gameActive = true;
+    let score = 0;
+    let bestScore = 0;
+    let timeLeft = 10.0;
+    let timerInterval = null;
+    
+    let mainColor = { r: 100, g: 100, b: 200 };
+    let differentColor = { r: 100, g: 100, b: 200 };
+    let differentIndex = -1; // позиция отличающейся клетки
+    let difficulty = 1;
+    
+    // Загрузка рекорда
+    function loadBest() {
+        const saved = localStorage.getItem('colorMatchBest');
+        if (saved && !isNaN(parseInt(saved))) {
+            bestScore = parseInt(saved);
+            bestSpan.innerText = bestScore;
+        }
+    }
+    
+    function saveBest() {
+        if (score > bestScore) {
+            bestScore = score;
+            bestSpan.innerText = bestScore;
+            localStorage.setItem('colorMatchBest', bestScore);
+        }
+    }
+    
+    // Генерация случайного цвета
+    function randomColor(base, isDifferent = false, diffStrength = 30) {
+        if (!isDifferent) {
+            return {
+                r: base.r,
+                g: base.g,
+                b: base.b
+            };
+        } else {
+            // Отличающийся цвет (сдвиг по одному из каналов)
+            const channel = Math.floor(Math.random() * 3);
+            const offset = diffStrength + Math.floor(Math.random() * 25);
+            let newR = base.r, newG = base.g, newB = base.b;
+            if (channel === 0) newR = Math.min(255, Math.max(0, base.r + offset));
+            if (channel === 1) newG = Math.min(255, Math.max(0, base.g + offset));
+            if (channel === 2) newB = Math.min(255, Math.max(0, base.b + offset));
+            return { r: newR, g: newG, b: newB };
+        }
+    }
+    
+    // Генерация нового уровня
+    function generateLevel() {
+        // Основной цвет (случайный, но не слишком тёмный)
+        mainColor = {
+            r: 80 + Math.random() * 150,
+            g: 80 + Math.random() * 150,
+            b: 80 + Math.random() * 150
+        };
+        
+        // Сложность: чем выше счёт, тем меньше отличие
+        let diffStrength = Math.max(12, 45 - Math.floor(score / 3));
+        diffStrength = Math.min(diffStrength, 45);
+        
+        differentColor = randomColor(mainColor, true, diffStrength);
+        
+        // Выбираем случайную клетку для отличающегося цвета
+        differentIndex = Math.floor(Math.random() * (GRID_SIZE * GRID_SIZE));
+        
+        // Обновляем статус
+        statusMsg.innerHTML = `🔍 НАЙДИ ОТЛИЧИЕ! (сложность: ${Math.floor(100 - diffStrength)}%)`;
+    }
+    
+    // Обновление таймера
+    function startTimer() {
+        if (timerInterval) clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
+            if (!gameActive) return;
+            if (timeLeft <= 0) {
+                // Время вышло
+                gameActive = false;
+                clearInterval(timerInterval);
+                statusMsg.innerHTML = '💀 ВРЕМЯ ВЫШЛО! ИГРА ОКОНЧЕНА 💀';
+                draw(); // перерисовать с сообщением
+            } else {
+                timeLeft -= 0.1;
+                timeSpan.innerText = timeLeft.toFixed(1);
+            }
+        }, 100);
+    }
+    
+    // Обработка клика по клетке
+    function handleClick(e) {
+        if (!gameActive) return;
+        
+        const rect = canvas.getBoundingClientRect();
+        const scale = canvas.width / rect.width;
+        
+        let clientX, clientY;
+        if (e.touches) {
+            clientX = e.touches[0].clientX;
+            clientY = e.touches[0].clientY;
+            e.preventDefault();
+        } else {
+            clientX = e.clientX;
+            clientY = e.clientY;
+        }
+        
+        const canvasX = (clientX - rect.left) * scale;
+        const canvasY = (clientY - rect.top) * scale;
+        
+        if (canvasX < 0 || canvasX > SIZE || canvasY < 0 || canvasY > SIZE) return;
+        
+        const col = Math.floor(canvasX / CELL_SIZE);
+        const row = Math.floor(canvasY / CELL_SIZE);
+        const clickedIndex = row * GRID_SIZE + col;
+        
+        if (clickedIndex === differentIndex) {
+            // Правильный выбор!
+            score++;
+            scoreSpan.innerText = score;
+            saveBest();
+            
+            // Бонус времени
+            timeLeft = Math.min(timeLeft + 1.2, 15);
+            timeSpan.innerText = timeLeft.toFixed(1);
+            
+            // Визуальный фидбек
+            statusMsg.innerHTML = '✅ ПРАВИЛЬНО! +1 сек ✅';
+            setTimeout(() => {
+                if (gameActive) statusMsg.innerHTML = '🔍 НАЙДИ ОТЛИЧИЕ!';
+            }, 500);
+            
+            // Генерируем новый уровень
+            generateLevel();
+            draw();
+        } else {
+            // Ошибка
+            gameActive = false;
+            clearInterval(timerInterval);
+            statusMsg.innerHTML = '❌ НЕПРАВИЛЬНО! ИГРА ОКОНЧЕНА ❌';
+            draw();
+        }
+    }
+    
+    // Отрисовка
+    function draw() {
+        ctx.clearRect(0, 0, SIZE, SIZE);
+        
+        // Рисуем сетку
+        for (let row = 0; row < GRID_SIZE; row++) {
+            for (let col = 0; col < GRID_SIZE; col++) {
+                const idx = row * GRID_SIZE + col;
+                let color;
+                if (idx === differentIndex && gameActive) {
+                    color = differentColor;
+                } else {
+                    color = mainColor;
+                }
+                
+                ctx.fillStyle = `rgb(${Math.floor(color.r)}, ${Math.floor(color.g)}, ${Math.floor(color.b)})`;
+                ctx.fillRect(col * CELL_SIZE, row * CELL_SIZE, CELL_SIZE - 1, CELL_SIZE - 1);
+                
+                // Добавляем лёгкую тень
+                ctx.fillStyle = 'rgba(0,0,0,0.1)';
+                ctx.fillRect(col * CELL_SIZE, row * CELL_SIZE, CELL_SIZE - 1, 3);
+            }
+        }
+        
+        // Рисуем линии сетки
+        ctx.beginPath();
+        ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+        ctx.lineWidth = 2;
+        for (let i = 1; i < GRID_SIZE; i++) {
+            ctx.moveTo(i * CELL_SIZE, 0);
+            ctx.lineTo(i * CELL_SIZE, SIZE);
+            ctx.moveTo(0, i * CELL_SIZE);
+            ctx.lineTo(SIZE, i * CELL_SIZE);
+            ctx.stroke();
+        }
+        
+        // Если игра окончена
+        if (!gameActive) {
+            ctx.fillStyle = 'rgba(0,0,0,0.75)';
+            ctx.fillRect(0, 0, SIZE, SIZE);
+            ctx.font = 'bold 28 "Segoe UI"';
+            ctx.fillStyle = '#ffd966';
+            ctx.shadowBlur = 0;
+            ctx.fillText('GAME OVER', SIZE/2 - 100, SIZE/2 - 30);
+            ctx.font = '18 monospace';
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(`СЧЁТ: ${score}`, SIZE/2 - 45, SIZE/2 + 30);
+        }
+    }
+    
+    // Сброс игры
+    function resetGame() {
+        gameActive = true;
+        score = 0;
+        timeLeft = 10.0;
+        scoreSpan.innerText = '0';
+        timeSpan.innerText = '10.0';
+        
+        if (timerInterval) clearInterval(timerInterval);
+        
+        generateLevel();
+        startTimer();
+        draw();
+        statusMsg.innerHTML = '🔍 НАЙДИ ОТЛИЧИЕ!';
+    }
+    
+    // Инициализация
+    function init() {
+        loadBest();
+        generateLevel();
+        startTimer();
+        draw();
+        
+        canvas.addEventListener('click', handleClick);
+        canvas.addEventListener('touchstart', handleClick, { passive: false });
+        resetBtn.addEventListener('click', () => {
+            resetGame();
+        });
+    }
+    
+    init();
+</script>
+</body>
+</html>
